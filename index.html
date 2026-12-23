@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SSI Study - Patient Data Entry</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.4 system-ui,sans-serif;background:#f3f5f7;color:#1c2630}
+header{background:#14505c;color:#fff;padding:14px 16px}h1{font-size:19px;margin:0}header p{margin:4px 0 0;opacity:.8;font-size:13px}
+main{max-width:980px;margin:auto;padding:12px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+button{font:inherit;padding:9px 14px;border:1px solid #14505c;border-radius:6px;background:#fff;color:#14505c;cursor:pointer}
+button.p{background:#14505c;color:#fff}
+details{background:#fff;border:1px solid #d5dde3;border-radius:8px;margin:8px 0}
+summary{padding:12px 14px;font-weight:600;cursor:pointer}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;padding:0 14px 14px}
+label,fieldset{display:block;font-size:13px;color:#4a5966;margin:0;padding:0;border:0;min-width:0}
+legend{padding:0}
+input,select,textarea{width:100%;font:inherit;padding:8px;margin-top:3px;border:1px solid #b9c5ce;border-radius:6px;background:#fff;color:#1c2630}
+input[readonly]{background:#eef2f4}
+.c label{display:inline-flex;gap:5px;align-items:center;margin:6px 12px 0 0;color:#1c2630}.c input{width:auto;margin:0}
+.wide{grid-column:1/-1}
+.t{overflow-x:auto;background:#fff;border:1px solid #d5dde3;border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:8px;border-bottom:1px solid #e3e8ec;text-align:left;white-space:nowrap}
+td button{padding:4px 10px;margin-right:4px}
+#msg{color:#14505c;font-weight:600}
+</style></head><body>
+<header><h1>Surgical Site Infection Study: Master Chart</h1><p>Data is saved only in this browser on this device. Take a backup regularly.</p></header>
+<main>
+<div class="bar"><strong id="mode">New patient</strong><span id="msg" role="status"></span></div>
+<form id="f" novalidate autocomplete="off"></form>
+<div class="bar"><button class="p" id="save">Save patient</button><button id="new">Clear / new patient</button></div>
+<h2>Saved patients (<span id="n">0</span>)</h2>
+<div class="bar"><button class="p" id="xlsx">Export master chart (.xlsx)</button>
+<label class="c"><label><input type="checkbox" id="anon">Leave out name, address, contact</label></label></div>
+<div class="bar"><button id="backup">Download backup</button><button id="restore">Restore backup</button><input type="file" id="file" accept=".json" hidden></div>
+<input id="q" placeholder="Search by study ID or name">
+<div class="t"><table><thead><tr><th>Study ID</th><th>Name</th><th>Age/Sex</th><th>Surgery date</th><th>SSI</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+</main>
+<script>
+const YN=['Yes','No'], PA=['Present','Absent'];
+// [key, label, type, options]
+const S=[
+['Patient demographics',[['id','Study ID *'],['ip','IP / CR No.'],['name','Name'],['age','Age (years)','number'],['sex','Sex','s',['Male','Female']],['address','Address'],['contact','Contact No.','tel'],['occupation','Occupation']]],
+['Socioeconomic status (Kuppuswamy)',[['kedu','Education of head score (1-7)','number',[1,7]],['kocc','Occupation of head score (1-10)','number',[1,10]],['kinc','Monthly family income score (1-12)','number',[1,12]],['ktot','Total score','auto'],['kclass','Socioeconomic class','auto']]],
+['Admission details',[['doa','Date of admission','date'],['dos','Date of surgery','date'],['dod','Date of discharge','date'],['atype','Type of admission','s',['Elective','Emergency']]]],
+['Clinical history',[['complaints','Presenting complaints','area'],['duration','Duration of illness'],['pmh','Past medical history','multi',['Diabetes','Hypertension','COPD','CAD','CKD','CLD']],['pmho','Other medical history'],['psh','Past surgical history'],['allergy','Allergies'],['subst','Substance use','multi',['Smoking','Alcohol']],['substo','Other substance use'],['obs','Menstrual / obstetric history (female)','area']]],
+['General examination',[['ht','Height (cm)','number'],['wt','Weight (kg)','number'],['bmi','BMI (kg/m²)','auto'],['pulse','Pulse (/min)','number'],['sbp','Systolic BP (mmHg)','number'],['dbp','Diastolic BP (mmHg)','number'],['temp','Temperature (°C)','number'],['rr','Respiratory rate (/min)','number'],['nutri','Nutritional status','s',['Normal','Malnourished','Obese']],['muac','MUAC (cm)','number'],['skin','Skinfold thickness (mm)'],['pallor','Pallor','s',PA],['edema','Edema','s',PA],['jaundice','Jaundice','s',PA]]],
+['Investigations',[['hb','Hb (g/dL)','number'],['tlc','TLC'],['dlc','DLC'],['plt','Platelets'],['rbs','RBS (mg/dL)','number'],['fbs','FBS (mg/dL)','number'],['hba1c','HbA1c (%)','number'],['rft','Renal function tests','area'],['lft','Liver function tests','area'],['alb','Albumin (g/dL)','number'],['cxr','Chest X-ray'],['ecg','ECG'],['otests','Other relevant tests','area']]],
+['Systemic examination',[['rs','Respiratory system','area'],['cvs','Cardiovascular system','area'],['abd','Abdomen','area']]],
+['Operative details',[['dx','Diagnosis'],['proc','Procedure performed'],['wclass','Wound classification','s',['Clean','Clean-contaminated','Contaminated','Dirty']],['dur','Duration of surgery (min)','number'],['ebl','Estimated blood loss (mL)','number'],['tx','Intraoperative transfusion','s',YN],['txu','Units transfused','number'],['drain','Drains used','s',YN],['draint','Drain type and number'],['implant','Prosthesis / implant used','s',YN],['grade','Surgeon grade','s',['Consultant','Resident','Both']]]],
+['Antibiotic prophylaxis',[['abx','Prophylaxis given','s',YN],['abxd','Drug used'],['abxt','Timing','s',['<60 min before incision','>60 min before incision','After incision']],['redose','Redosing required','s',YN]]],
+['Postoperative course',[...[1,2,3,4,5,6,7].map(d=>['wound'+d,'Wound inspection, day '+d]),...[1,2,3,4,5].map(d=>['out'+d,'Drain output day '+d+' (mL)','number']),['drainrm','Date of drain removal','date']]],
+['SSI assessment',[['ssi','SSI present','s',YN],['ssidate','Date of onset','date'],['ssiday','Onset on postoperative day','auto'],['ssitype','Type (CDC)','s',['Superficial incisional','Deep incisional','Organ/Space']],['sign','Signs and symptoms','multi',['Redness','Warmth','Swelling','Discharge','Pain','Fever']],['organism','Organism isolated'],['sens','Antibiotic sensitivity','area'],['mgmt','Management','multi',['Dressing','Antibiotics','Drainage','Reoperation']],['mgmto','Other management']]],
+['qSOFA',[['qrr','Respiratory rate (/min)','number'],['qsbp','Systolic BP (mmHg)','number'],['qgcs','GCS (3-15)','number',[3,15]],['qsofa','qSOFA score (0-3)','auto'],['qrisk','qSOFA risk','auto']]],
+['Outcomes',[['los','Postoperative stay (days)','auto'],['readm','Readmission due to SSI','s',YN],['comp','Complications','multi',['Wound dehiscence','Sepsis','Reoperation','Death','None']],['final','Final outcome','s',['Uneventful recovery','SSI','Other']],['finalo','Other outcome']]],
+['Follow-up',[['f7','7th day review','area'],['f14','14th day review','area'],['f30','30th day review','area']]]];
+
+const KEY='ssiMasterChart', $=id=>document.getElementById(id), form=$('f');
+const fields=S.flatMap(s=>s[1]);
+const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+let editing=null, dirty=false;
+
+S.forEach(([title,list],i)=>{
+  const g=el('div',{className:'g'});
+  for(const [k,label,type,opt] of list){
+    if(type==='multi'){
+      g.append(el('fieldset',{className:'c wide'},el('legend',{},label),...opt.map(o=>el('label',{},el('input',{type:'checkbox',name:k,value:o}),o))));
+      continue;
+    }
+    let c;
+    if(type==='s') c=el('select',{name:k},el('option',{value:''},'—'),...opt.map(o=>el('option',{},o)));
+    else if(type==='area') c=el('textarea',{name:k,rows:2});
+    else if(type==='auto') c=el('input',{name:k,readOnly:true});
+    else c=el('input',{name:k,type:type||'text'});
+    if(type==='number'){c.step='any';c.min=opt?opt[0]:0;if(opt)c.max=opt[1]}
+    g.append(el('label',{className:type==='area'?'wide':''},label,c));
+  }
+  form.append(el('details',{open:i===0},el('summary',{},title),g));
+});
+
+const get=()=>{const r={};for(const [k,,t] of fields){
+  r[k]=t==='multi'?[...form.querySelectorAll(`[name="${k}"]:checked`)].map(x=>x.value):form.elements[k].value.trim();}return r};
+const set=r=>{for(const [k,,t] of fields){
+  if(t==='multi')form.querySelectorAll(`[name="${k}"]`).forEach(x=>x.checked=(r[k]||[]).includes(x.value));
+  else form.elements[k].value=r[k]??'';}calc()};
+const days=(a,b)=>a&&b?Math.round((new Date(b)-new Date(a))/864e5):'';
+
+function calc(){
+  const r=get(), out=(k,v)=>form.elements[k].value=v;
+  const k=[r.kedu,r.kocc,r.kinc];
+  const ok=k.every((v,i)=>v!==''&&+v>=1&&+v<=[7,10,12][i]);
+  const t=ok?k.reduce((a,b)=>a+ +b,0):'';
+  out('ktot',t);
+  out('kclass',t===''?'':t>=26?'I Upper':t>=16?'II Upper Middle':t>=11?'III Lower Middle':t>=5?'IV Upper Lower':'V Lower');
+  out('bmi',r.ht>0&&r.wt>0?(r.wt/(r.ht/100)**2).toFixed(1):'');
+  out('los',days(r.dos,r.dod));
+  out('ssiday',r.ssi==='No'?'':days(r.dos,r.ssidate));
+  const full=r.qrr&&r.qsbp&&r.qgcs;
+  const q=full?(+r.qrr>=22)+(+r.qsbp<=100)+(+r.qgcs<15):'';
+  out('qsofa',q);out('qrisk',q===''?'':q>=2?'High':'Low');
+}
+
+const load=()=>{try{return JSON.parse(localStorage.getItem(KEY))||[]}catch(e){alert('Could not read saved data. Restore a backup.');return[]}};
+const store=d=>{try{localStorage.setItem(KEY,JSON.stringify(d));return true}catch(e){alert('NOT SAVED: this browser blocked storage. Open the file in Chrome or Edge (not private mode).');return false}};
+const say=m=>{$('msg').textContent=m;setTimeout(()=>$('msg').textContent='',4000)};
+
+function reset(){editing=null;form.reset();dirty=false;$('mode').textContent='New patient';}
+function save(){
+  calc();
+  const bad=[...form.elements].find(e=>e.willValidate&&!e.validity.valid);
+  if(bad){bad.closest('details').open=true;bad.reportValidity();return}
+  const r=get(), d=load();
+  if(!r.id){alert('Enter a Study ID first.');form.querySelector('details').open=true;form.elements.id.focus();return}
+  if(d.some(x=>x.id.toLowerCase()===r.id.toLowerCase()&&x.id!==editing)){alert('Study ID '+r.id+' already exists.');return}
+  if(r.dos&&r.dod&&r.dod<r.dos){alert('Discharge date is before surgery date.');return}
+  const i=d.findIndex(x=>x.id===editing);
+  i<0?d.push(r):d[i]=r;
+  if(!store(d))return;
+  reset();render();say('Saved '+r.id);scrollTo(0,0);
+}
+
+function render(){
+  const d=load(), q=$('q').value.toLowerCase();
+  $('n').textContent=d.length;
+  $('rows').replaceChildren(...d.filter(r=>(r.id+' '+r.name).toLowerCase().includes(q)).map(r=>{
+    const edit=el('button',{type:'button',onclick(){if(dirty&&!confirm('Discard unsaved changes?'))return;set(r);editing=r.id;dirty=false;$('mode').textContent='Editing '+r.id;scrollTo(0,0)}},'Edit');
+    const del=el('button',{type:'button',onclick(){if(!confirm('Delete patient '+r.id+'? This cannot be undone.'))return;if(store(load().filter(x=>x.id!==r.id))){if(editing===r.id)reset();render()}}},'Delete');
+    return el('tr',{},...[r.id,r.name,(r.age||'-')+' / '+(r.sex||'-'),r.dos,r.ssi].map(v=>el('td',{},v||'')),el('td',{},edit,del));
+  }));
+}
+
+/* ---- xlsx writer (no internet needed) ---- */
+const CRC=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^(n>>>1):n>>>1;return n>>>0});
+const crc=b=>{let c=~0;for(const x of b)c=CRC[(c^x)&255]^(c>>>8);return~c>>>0};
+function zip(files){
+  const enc=new TextEncoder(), parts=[], cd=[];let off=0;
+  const bytes=a=>{const o=[];for(const [v,n] of a)for(let i=0;i<n;i++)o.push((v>>>8*i)&255);return new Uint8Array(o)};
+  for(const [name,text] of files){
+    const n=enc.encode(name), data=enc.encode(text);
+    const common=[[20,2],[0x800,2],[0,2],[0,2],[33,2],[crc(data),4],[data.length,4],[data.length,4],[n.length,2],[0,2]];
+    const h=bytes([[0x04034b50,4],...common]);
+    parts.push(h,n,data);
+    cd.push(bytes([[0x02014b50,4],[20,2],...common,[0,2],[0,2],[0,2],[0,4],[off,4]]),n);
+    off+=h.length+n.length+data.length;
+  }
+  const size=cd.reduce((a,b)=>a+b.length,0);
+  return new Blob([...parts,...cd,bytes([[0x06054b50,4],[0,4],[files.length,2],[files.length,2],[size,4],[off,4],[0,2]])],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+const esc=s=>String(s).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const col=i=>(i>25?col(Math.floor(i/26)-1):'')+String.fromCharCode(65+i%26);
+function chart(data,anon){
+  const cols=[];
+  for(const [k,label,t,opt] of fields){
+    if(anon&&['name','address','contact','ip'].includes(k))continue;
+    const h=label.replace(' *','');
+    if(t==='multi')opt.forEach(o=>cols.push([h+': '+o,r=>(r[k]||[]).includes(o)?'Yes':'No']));
+    else cols.push([h,r=>r[k]??'',t==='number'||['ktot','bmi','los','ssiday','qsofa'].includes(k)]);
+  }
+  return [[['S. No.',null,true],...cols],data.map((r,i)=>[i+1,...cols.map(c=>c[1](r))])];
+}
+function workbook(data,anon){
+  const [cols,rows]=chart(data,anon);
+  const cell=(v,c,r,num,s)=>{const ref=col(c)+r;
+    if(v==='')return'';
+    return num&&isFinite(v)?`<c r="${ref}"><v>${+v}</v></c>`:`<c r="${ref}" t="inlineStr"${s?` s="${s}"`:''}><is><t xml:space="preserve">${esc(v)}</t></is></c>`};
+  const head=`<row r="1">${cols.map((c,i)=>cell(c[0],i,1,false,1)).join('')}</row>`;
+  const body=rows.map((r,j)=>`<row r="${j+2}">${r.map((v,i)=>cell(v,i,j+2,cols[i][2])).join('')}</row>`).join('');
+  const x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', ns='http://schemas.openxmlformats.org/', m=ns+'spreadsheetml/2006/main', rel=ns+'officeDocument/2006/relationships', ct='application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  return zip([
+  ['[Content_Types].xml',`${x}<Types xmlns="${ns}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${ct}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${ct}worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${ct}styles+xml"/></Types>`],
+  ['_rels/.rels',`${x}<Relationships xmlns="${ns}package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+  ['xl/workbook.xml',`${x}<workbook xmlns="${m}" xmlns:r="${rel}"><sheets><sheet name="Master Chart" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+  ['xl/_rels/workbook.xml.rels',`${x}<Relationships xmlns="${ns}package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`],
+  ['xl/styles.xml',`${x}<styleSheet xmlns="${m}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf xfId="0"/><xf xfId="0" fontId="1" applyFont="1" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs></styleSheet>`],
+  ['xl/worksheets/sheet1.xml',`${x}<worksheet xmlns="${m}"><sheetViews><sheetView workbookViewId="0"><pane xSplit="2" ySplit="1" topLeftCell="C2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="${cols.length}" width="18" customWidth="1"/></cols><sheetData>${head}${body}</sheetData></worksheet>`]]);
+}
+function download(blob,name){const a=el('a',{href:URL.createObjectURL(blob),download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+const today=()=>new Date().toLocaleDateString('en-CA');
+
+form.addEventListener('input',()=>{dirty=true;calc()});
+form.addEventListener('submit',e=>e.preventDefault());
+$('save').onclick=save;
+$('new').onclick=()=>{if(!dirty||confirm('Discard unsaved changes?'))reset()};
+$('q').oninput=render;
+$('xlsx').onclick=()=>{const d=load();if(!d.length)return alert('No patients saved yet.');download(workbook(d,$('anon').checked),'SSI_master_chart_'+today()+'.xlsx')};
+$('backup').onclick=()=>download(new Blob([JSON.stringify(load())],{type:'application/json'}),'SSI_backup_'+today()+'.json');
+$('restore').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const inc=JSON.parse(await f.text());
+    if(!Array.isArray(inc)||!inc.every(r=>r&&typeof r.id==='string'&&r.id))throw 0;
+    const map=new Map(load().map(r=>[r.id,r])), over=inc.filter(r=>map.has(r.id)).length;
+    if(over&&!confirm(over+' saved patient(s) will be overwritten by the backup. Continue?'))return;
+    inc.forEach(r=>map.set(r.id,r));
+    if(store([...map.values()])){reset();render();say('Restored '+inc.length+' patient(s)')}
+  }catch(x){alert('That is not a valid backup file.')}
+};
+addEventListener('beforeunload',e=>{if(dirty)e.preventDefault()});
+render();
+</script></body></html>
